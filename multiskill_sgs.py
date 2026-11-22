@@ -8,8 +8,12 @@ with a worker-assignment step at decision time t, for two strategies:
       primary skill. If not enough primary-skill workers are free, the
       activity WAITS (start time is pushed back).
   Strategy B (multi-skilled): a worker may be assigned to any skill he/she
-      has (primary or secondary). Primary-skill workers are tried first;
-      secondary skills are only used to resolve a shortage (bottleneck).
+      has (primary or secondary). Each time an activity is staffed, as few
+      secondary skills as possible are used, so they only cover a shortage
+      (bottleneck).
+
+  Both strategies: every required worker has a minimum skill level (Skill
+  Level Requirements Module). Only workers at or above that level qualify.
 
 Differences with ProPy's serial_sgs:
   - ProPy only checks a capacity number per resource per day. Here every
@@ -20,23 +24,60 @@ Differences with ProPy's serial_sgs:
     MSRCPSP assumption). ProPy's per-day capacity check implicitly allows an
     activity to switch workers halfway. Because the serial SGS also fills
     earlier gaps in the schedule, worker time gets fragmented, so Strategy A
-    here can be LONGER than ProPy's serial_sgs with capacity = number of
-    primary-skill holders (in a test on MSLIB4: equal in ~2/3 of the runs).
+    here usually is equal to or longer than ProPy's serial_sgs with capacity =
+    number of primary-skill holders (which also ignores skill levels).
     Both strategies use the same fixed-worker assumption, so A vs. B is fair.
 
 Assumptions:
-  - Skill levels are ignored for the assignment (any worker who has a skill
-    can perform it). They are only used by the parser to define the primary
-    skill.
-  - Durations are integers (as in ProPy). For the Monte Carlo step, pass the
-    sampled durations via the `durations` argument (rounded to integers).
+  - A higher level than required is allowed and does not shorten the activity.
+  - Among equally good workers the lowest sufficient level is chosen, so
+    experts stay free for activities that need them.
+  - The Cost, Common Resource Usage and Rework modules are not used.
+  - Durations are whole days. Durations passed via `durations` are rounded
+    half up, with a minimum of 1 day for every activity that takes time.
 
 This module does NOT import ProPy, so it stays fast and can be called many
 times (e.g. 1,000 Monte Carlo iterations per instance).
 """
 
+import math
+
 STRATEGY_A = 'A'
 STRATEGY_B = 'B'
+
+
+# ---------------------------------------------------------------------------
+# 0. Minimum skill levels per required worker
+# ---------------------------------------------------------------------------
+def read_skill_level_requirements(filepath, resource_requirements):
+    """Reads the Skill Level Requirements Module (not returned by the parser).
+
+    A row holds one level per required worker, grouped per skill. Requirements
+    (2, 0, 1) with row "3 5 4" means: skill 1 at level >= 3, skill 1 at
+    level >= 5, skill 3 at level >= 4. A row "-1" means nobody is required.
+    Activities are numbered 1, 2, ... in file order.
+
+    Returns {activity: [(skill 0-based, minimum level), ...]}.
+    """
+    rows, inside = [], False
+    with open(filepath) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('\\*'):
+                inside = 'Skill Level Requirements Module' in line
+            elif inside and line:
+                rows.append([] if line == '-1' else [int(x) for x in line.split()])
+
+    if len(rows) != len(resource_requirements):
+        raise ValueError(f'{filepath}: expected one skill-level row per activity')
+
+    result = {}
+    for act, levels in enumerate(rows, start=1):
+        skills = [s for s, n in enumerate(resource_requirements[act]) for _ in range(n)]
+        if len(skills) != len(levels):
+            raise ValueError(f'{filepath}: activity {act} needs one level per worker')
+        result[act] = list(zip(skills, levels))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -51,7 +92,8 @@ def to_propy_format(parsed):
       resource_requirements: {activity: (req_skill_1, req_skill_2, ...)}
       resource_availability: {'Skill 1': capacity, ...}  (Strategy A capacities)
 
-    Returns a dict with these structures plus activity_names and ms_data.
+    Returns a dict with these structures plus activity_names, ms_data and
+    level_requirements (read from the same file).
     """
     (
         filepath,
@@ -92,6 +134,9 @@ def to_propy_format(parsed):
         'activity_dependencies': activity_dependencies,
         'activity_names': activity_names,
         'resource_requirements': resource_requirements,
+        'level_requirements': read_skill_level_requirements(
+            filepath, resource_requirements
+        ),
         'resource_availability_A': resource_availability_A,
         'ms_data': ms_data,
     }
@@ -123,81 +168,129 @@ def sort_activities_by_predecessors(activity_set, activity_dependencies, priorit
 
 
 # ---------------------------------------------------------------------------
-# 3. Eligibility: which worker may fill which skill under each strategy
+# 3. Eligibility: which worker may fill which slot, in order of preference
 # ---------------------------------------------------------------------------
-def build_eligibility(ms_data, strategy):
-    """Returns eligible[s] = ordered list of workers (0-based) allowed for skill s.
+def build_eligibility(ms_data, level_requirements, strategy):
+    """Returns {(skill, min level): [(worker 0-based, cost), ...]}, best first.
 
-    Order = preference: primary-skill workers first, then (Strategy B only)
-    secondary-skill workers with the fewest skills first, so that the most
-    flexible workers stay available for other bottlenecks.
+    A lower cost is a better choice. The weights make the criteria strict:
+      1. as few secondary skills as possible
+      2. secondary skill: workers with the fewest skills, so flexible ones stay free
+      3. the lowest sufficient level
     """
-    skills = ms_data['workforce_skills']           # skills[w][s] in {0, 1}
-    primary = ms_data['primary_skills']            # {worker 1-based: skill 1-based}
-    n_workers = ms_data['num_resources']
-    n_skills = ms_data['num_skills']
+    if strategy not in (STRATEGY_A, STRATEGY_B):
+        raise ValueError("strategy must be 'A' or 'B'")
 
-    eligible = []
-    for s in range(n_skills):
-        prim = [w for w in range(n_workers) if primary[w + 1] == s + 1]
-        if strategy == STRATEGY_A:
-            eligible.append(prim)
-        elif strategy == STRATEGY_B:
-            sec = [
-                w for w in range(n_workers)
-                if skills[w][s] == 1 and primary[w + 1] != s + 1
-            ]
-            sec.sort(key=lambda w: (sum(skills[w]), w))
-            eligible.append(prim + sec)
-        else:
-            raise ValueError("strategy must be 'A' or 'B'")
+    skills = ms_data['workforce_skills']           # skills[w][s] in {0, 1}
+    levels = ms_data['workforce_levels']           # levels[w][s], 0 = no skill
+    primary = ms_data['primary_skills']            # {worker 1-based: skill 1-based}
+
+    max_slots = max((len(slots) for slots in level_requirements.values()), default=0)
+    max_level = max(max(row) for row in levels)
+    # One step in a criterion outweighs all lower criteria over all slots together
+    breadth_weight = max_level * max_slots + 1
+    secondary_weight = (ms_data['num_skills'] * breadth_weight + max_level) * max_slots + 1
+
+    eligible = {}
+    for key in {slot for slots in level_requirements.values() for slot in slots}:
+        s, min_level = key
+        options = []
+        for w in range(ms_data['num_resources']):
+            if not skills[w][s] or levels[w][s] < min_level:
+                continue
+            cost = levels[w][s]
+            if primary[w + 1] != s + 1:
+                if strategy == STRATEGY_A:
+                    continue
+                cost += secondary_weight + breadth_weight * sum(skills[w])
+            options.append((w, cost))
+        options.sort(key=lambda option: (option[1], option[0]))
+        eligible[key] = options
     return eligible
 
 
 # ---------------------------------------------------------------------------
-# 4. Assignment step at time t (bipartite matching: skill slots -> workers)
+# 4. Assignment step at time t (minimum-cost matching: slots -> workers)
 # ---------------------------------------------------------------------------
-def assign_workers(required, eligible, is_free):
-    """Tries to fill every required skill slot with a distinct free worker.
+def assign_workers(slots, eligible, is_free):
+    """Gives every slot its own free worker, at the lowest total cost.
 
-    required: tuple with number of workers needed per skill
-    eligible: eligible[s] = ordered list of workers allowed for skill s
+    slots:    [(skill, min level), ...], one entry per required worker
+    eligible: result of build_eligibility
     is_free:  function(worker) -> True if the worker is free during the interval
 
-    Uses augmenting paths (Kuhn's algorithm), so if any valid assignment exists
-    it is found (a simple greedy could miss it). Candidates are tried in
-    preference order (primary skill first).
+    Slots are filled one by one. A new slot may move workers that were chosen
+    for earlier slots if that is cheaper overall (successive shortest paths).
+    If a valid assignment exists it is found, and it has the lowest cost.
 
-    Returns {slot_index: (worker, skill)} or None if infeasible.
+    Returns [worker for each slot] or None if infeasible.
     """
-    slots = [s for s, n in enumerate(required) for _ in range(n)]
-    if not slots:
-        return {}
+    n = len(slots)
+    free = {}
 
-    candidates = [[w for w in eligible[s] if is_free(w)] for s in slots]
+    # With n slots, a slot never needs more than its n best free workers
+    candidates = {}
+    for key in set(slots):
+        best = []
+        for w, cost in eligible[key]:
+            if w not in free:
+                free[w] = is_free(w)
+            if free[w]:
+                best.append((w, cost))
+                if len(best) == n:
+                    break
+        if len(best) < slots.count(key):
+            return None
+        candidates[key] = best
+    costs = [dict(candidates[key]) for key in slots]
 
-    # Quick count check before the matching
-    for s, n in enumerate(required):
-        if n and sum(1 for w in eligible[s] if is_free(w)) < n:
+    slot_of, worker_of = {}, [None] * n
+    for new_slot in range(n):
+        distance = {new_slot: 0}   # cheapest extra cost to free up this slot
+        came_from = {}             # slot -> (previous slot, worker taken from slot)
+        ends = {}                  # unused worker -> (total extra cost, last slot)
+        queue = [new_slot]
+        for i in queue:            # the queue grows while we go through it
+            for w, cost in costs[i].items():
+                if worker_of[i] == w:
+                    continue
+                total = distance[i] + cost
+                if w in slot_of:
+                    j = slot_of[w]
+                    total -= costs[j][w]
+                    if j not in distance or total < distance[j]:
+                        distance[j] = total
+                        came_from[j] = (i, w)
+                        queue.append(j)
+                elif w not in ends or total < ends[w][0]:
+                    ends[w] = (total, i)
+        if not ends:
             return None
 
-    worker_to_slot = {}
+        w = min(ends, key=lambda worker: (ends[worker][0], worker))
+        i = ends[w][1]
+        while True:
+            previous = came_from.get(i)
+            worker_of[i] = w
+            slot_of[w] = i
+            if i == new_slot:
+                break
+            i, w = previous
 
-    def try_slot(i, visited):
-        for w in candidates[i]:
-            if w in visited:
-                continue
-            visited.add(w)
-            if w not in worker_to_slot or try_slot(worker_to_slot[w], visited):
-                worker_to_slot[w] = i
-                return True
-        return False
+    return worker_of
 
-    for i in range(len(slots)):
-        if not try_slot(i, set()):
-            return None
 
-    return {i: (w, slots[i]) for w, i in worker_to_slot.items()}
+def get_durations(project, durations=None):
+    """Whole-day durations: rounded half up, at least 1 day if the activity takes time."""
+    result = {a: d for a, (d, _) in project['activity_set'].items()}
+    for act, d in (durations or {}).items():
+        if act not in result:
+            raise KeyError(f'unknown activity {act!r} in durations')
+        if d < 0:
+            raise ValueError(f'activity {act}: negative duration {d}')
+        if result[act] > 0:
+            result[act] = max(1, math.floor(d + 0.5))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +309,7 @@ def serial_sgs_multiskill(
                    (lower value = higher priority, as in ProPy)
     strategy:      'A' (single-skilled) or 'B' (multi-skilled)
     durations:     optional {activity: duration} to override the file durations
-                   (use this for Monte Carlo runs)
+                   (use this for Monte Carlo runs, see get_durations)
 
     Returns a dict with:
       status:               'ok' or 'infeasible'
@@ -225,8 +318,9 @@ def serial_sgs_multiskill(
       start, finish:        {activity: time}
       assignment:           {activity: [(worker 1-based, skill 1-based, is_secondary)]}
       activity_schedule:    ProPy format {act: [(name, dur, cost, start, end, slack)]},
-                            usable with show_gantt_chart / plot_resource_profiles
-      worker_days:          total worker-days (identical for A and B)
+                            for plotting, convert it with to_plot_format first
+      worker_days:          total worker-days (identical for A and B; their cost can
+                            differ, because rates depend on the workers' levels)
       secondary_assignments: number of (activity, worker) assignments on a secondary skill
       secondary_worker_days: worker-days spent on a secondary skill
       cross_training_pairs:  set of (worker, skill) secondary combinations actually used
@@ -234,24 +328,22 @@ def serial_sgs_multiskill(
     """
     activity_set = project['activity_set']
     deps = project['activity_dependencies']
-    reqs = project['resource_requirements']
     names = project['activity_names']
     ms_data = project['ms_data']
     primary = ms_data['primary_skills']
 
-    dur = {a: activity_set[a][0] for a in activity_set}
-    if durations is not None:
-        dur.update({a: int(round(d)) for a, d in durations.items()})
-
-    eligible = build_eligibility(ms_data, strategy)
+    slots = project['level_requirements']
+    dur = get_durations(project, durations)
+    eligible = build_eligibility(ms_data, slots, strategy)
 
     # Infeasibility check: can each activity be staffed if ALL workers were free?
-    for act, req in reqs.items():
-        if assign_workers(req, eligible, lambda w: True) is None:
+    for act in activity_set:
+        if assign_workers(slots[act], eligible, lambda w: True) is None:
+            needed = [(s + 1, level) for s, level in slots[act]]
             return {
                 'status': 'infeasible',
                 'reason': (
-                    f'activity {act} needs {list(req)} workers per skill, which the '
+                    f'activity {act} needs (skill, min level) {needed}, which the '
                     f'workforce cannot cover under strategy {strategy}'
                 ),
                 'makespan': None,
@@ -266,26 +358,26 @@ def serial_sgs_multiskill(
         preds = deps[act][0]
         t = max((finish[p] for p in preds), default=0)
         d = dur[act]
-        req = reqs[act]
+        needed = slots[act] if d > 0 else []
 
-        if d == 0 or sum(req) == 0:
-            chosen = {}
+        if not needed:
+            chosen = []
         else:
             while True:
                 chosen = assign_workers(
-                    req, eligible, lambda w: 1 not in busy[w][t:t + d]
+                    needed, eligible, lambda w: 1 not in busy[w][t:t + d]
                 )
                 if chosen is not None:
                     break
                 t += 1  # same time increment as ProPy's serial_sgs
 
-        for w, s in chosen.values():
+        for w in chosen:
             busy[w][t:t + d] = b'\x01' * d
 
         start[act] = t
         finish[act] = t + d
         assignment[act] = sorted(
-            (w + 1, s + 1, primary[w + 1] != s + 1) for w, s in chosen.values()
+            (w + 1, s + 1, primary[w + 1] != s + 1) for w, (s, _) in zip(chosen, needed)
         )
 
     makespan = max(finish.values())
@@ -318,14 +410,12 @@ def serial_sgs_multiskill(
 # 6. Validation helper: checks a result is a correct schedule
 # ---------------------------------------------------------------------------
 def check_schedule(project, result, strategy, durations=None):
-    """Raises AssertionError if precedence, staffing or worker-overlap rules are broken."""
+    """Raises AssertionError if precedence, staffing, level or overlap rules are broken."""
     activity_set = project['activity_set']
     deps = project['activity_dependencies']
     reqs = project['resource_requirements']
     ms_data = project['ms_data']
-    dur = {a: activity_set[a][0] for a in activity_set}
-    if durations is not None:
-        dur.update({a: int(round(d)) for a, d in durations.items()})
+    dur = get_durations(project, durations)
 
     start, finish, assignment = result['start'], result['finish'], result['assignment']
     for a in activity_set:
@@ -342,6 +432,17 @@ def check_schedule(project, result, strategy, durations=None):
                         f'strategy A used worker {w} on non-primary skill {s}'
                 counts[s - 1] += 1
             assert tuple(counts) == tuple(reqs[a]), f'{a}: staffing {counts} != {reqs[a]}'
+            # Per skill: the k-th lowest assigned level must reach the k-th lowest minimum
+            for s in range(ms_data['num_skills']):
+                given = sorted(
+                    ms_data['workforce_levels'][w - 1][s]
+                    for w, k, _ in assignment[a] if k == s + 1
+                )
+                minimum = sorted(
+                    level for k, level in project['level_requirements'][a] if k == s
+                )
+                assert all(g >= m for g, m in zip(given, minimum)), \
+                    f'{a}: skill {s + 1} levels {given} below required {minimum}'
 
     intervals = {}
     for a, lst in assignment.items():
@@ -353,3 +454,28 @@ def check_schedule(project, result, strategy, durations=None):
         for (s1, e1), (s2, _) in zip(iv, iv[1:]):
             assert s2 >= e1, f'worker {w} is double-booked'
     return True
+
+
+# ---------------------------------------------------------------------------
+# 7. Plotting helper
+# ---------------------------------------------------------------------------
+def to_plot_format(project, result):
+    """Returns (activity_schedule, resource_requirements) for ProPy's plots.
+
+    ProPy's plots need text activity IDs ('DS', 'A1', ..., 'DE'), the parser
+    uses numbers. Only for plotting: scheduling keeps the numbers, because text
+    IDs would make the tie-breaking differ from one Python run to the next.
+
+        schedule, reqs = to_plot_format(project, result)
+        show_gantt_chart(schedule)
+        plot_resource_profiles(schedule, project['resource_availability_A'], reqs)
+
+    The capacity in that last plot is that of Strategy A, so a Strategy B
+    schedule can rise above it: that excess is covered by secondary skills.
+    """
+    first, last = min(project['activity_set']), max(project['activity_set'])
+    key = {a: f'A{a - 1}' for a in project['activity_set']}
+    key[first], key[last] = 'DS', 'DE'   # keyDummyStart, keyDummyEnd in ProPy
+    schedule = {key[a]: row for a, row in result['activity_schedule'].items()}
+    requirements = {key[a]: req for a, req in project['resource_requirements'].items()}
+    return schedule, requirements

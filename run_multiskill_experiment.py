@@ -7,13 +7,13 @@ For every instance x rule it:
   2. schedules with Strategy A (single-skilled, wait) and Strategy B (multi-skilled)
   3. checks both schedules (precedence, staffing, no double-booked workers)
   4. also runs ProPy's own serial_sgs with primary-skill capacities, as a
-     reference: that makespan assumes workers may switch activity halfway, so
-     it is a (usually tighter) benchmark for Strategy A, not a must-equal check
+     reference: that makespan assumes workers may switch activity halfway and
+     ignores skill levels, so it is a looser benchmark, not a must-equal check
 and writes one row per instance x rule x strategy to results_multiskill.csv.
 
-Instances where Strategy A cannot staff some activity at all (more workers of a
-skill needed than there are primary holders) get status 'infeasible' for A.
-In MSLIB4 this is roughly half of the instances.
+Instances where Strategy A cannot staff some activity at all (too few primary
+holders of a skill at the required level) get status 'infeasible' for A.
+Compare A and B only on instances where both are 'ok'.
 
 Requires the ProPy modules in ./Python_Modules and their packages:
     pip install networkx pymupdf pillow ipython matplotlib numpy

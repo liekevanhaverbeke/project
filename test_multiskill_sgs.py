@@ -5,10 +5,15 @@ Only needs the parser and multiskill_sgs.py (no ProPy packages required).
 
   Test 1  Small example you can check by hand (A must wait, B uses a secondary skill)
   Test 2  Activity that only Strategy B can staff -> A 'infeasible', B ok
-  Test 3  Worker assignment (matching) vs. brute force on 2,000 random cases
+  Test 3  Worker assignment vs. brute force: feasibility AND lowest cost
   Test 4  If every worker has only one skill, A and B must give identical schedules
   Test 5  The schedule checker itself catches broken schedules
   Test 6  Every schedule on a sample of real MSLIB3/MSLIB4 instances is valid
+  Test 7  Bug fix: no needless secondary skills
+  Test 8  Bug fix: short sampled durations do not become 0 days
+  Test 9  Bug fix: plot format has text IDs (and plots, if ProPy can be imported)
+  Test 10 Skill levels are read correctly and enforced in A and B
+  Test 11 No activity waits while a valid team was free earlier
 """
 
 import itertools
@@ -21,13 +26,16 @@ from multiskill_sgs import (
     build_eligibility,
     check_schedule,
     serial_sgs_multiskill,
+    sort_activities_by_predecessors,
+    to_plot_format,
     to_propy_format,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-def make_project(durations, successors, requirements, workforce_skills, primary_skills):
+def make_project(durations, successors, requirements, workforce_skills, primary_skills,
+                 workforce_levels=None, level_requirements=None):
     """Builds a small project in the same format as to_propy_format()."""
     acts = list(durations)
     preds = {a: [] for a in acts}
@@ -39,7 +47,13 @@ def make_project(durations, successors, requirements, workforce_skills, primary_
         'activity_dependencies': {a: (preds[a], successors.get(a, [])) for a in acts},
         'activity_names': {a: f'A{a}' for a in acts},
         'resource_requirements': {a: tuple(requirements[a]) for a in acts},
+        # default: every skill has level 1 and every slot needs level 1
+        'level_requirements': level_requirements or {
+            a: [(s, 1) for s, n in enumerate(requirements[a]) for _ in range(n)]
+            for a in acts
+        },
         'ms_data': {
+            'workforce_levels': workforce_levels or [list(r) for r in workforce_skills],
             'num_resources': len(workforce_skills),
             'num_skills': len(workforce_skills[0]),
             'workforce_skills': workforce_skills,
@@ -109,32 +123,50 @@ def test_2_infeasible_under_A():
 
 
 # ---------------------------------------------------------------------------
-def brute_force_possible(required, eligible, free):
-    slots = [s for s, n in enumerate(required) for _ in range(n)]
-    options = [[w for w in eligible[s] if w in free] for s in slots]
-    return any(len(set(c)) == len(c) for c in itertools.product(*options))
-
-
 def test_3_matching_vs_brute_force():
     rng = random.Random(42)
-    for _ in range(2000):
-        n_workers, n_skills = rng.randint(1, 6), rng.randint(1, 3)
-        skills = [[rng.random() < 0.5 for _ in range(n_skills)] for _ in range(n_workers)]
-        eligible = [[w for w in range(n_workers) if skills[w][s]] for s in range(n_skills)]
-        required = [rng.randint(0, 2) for _ in range(n_skills)]
-        free = {w for w in range(n_workers) if rng.random() < 0.8}
+    for _ in range(20000):
+        n_workers, n_skills = rng.randint(1, 6), rng.randint(1, 4)
+        levels, primary = [], {}
+        for w in range(n_workers):
+            row = [rng.randint(1, 5) if rng.random() < 0.6 else 0 for _ in range(n_skills)]
+            if not any(row):
+                row[rng.randrange(n_skills)] = rng.randint(1, 5)
+            levels.append(row)
+            primary[w + 1] = row.index(max(row)) + 1
+        skills = [[int(x > 0) for x in row] for row in levels]
+        slots = [(rng.randrange(n_skills), rng.randint(1, 4)) for _ in range(rng.randint(0, 4))]
+        free = {w for w in range(n_workers) if rng.random() < 0.85}
+        strategy = rng.choice('AB')
+        ms = {'num_resources': n_workers, 'num_skills': n_skills, 'workforce_skills': skills,
+              'workforce_levels': levels, 'primary_skills': primary}
 
-        result = assign_workers(required, eligible, lambda w: w in free)
-        expected = brute_force_possible(required, eligible, free)
-        assert (result is not None) == expected, (required, eligible, free)
-        if result is not None:
-            used = [w for w, _ in result.values()]
-            assert len(used) == len(set(used)), 'worker used twice'
-            for w, s in result.values():
-                assert w in free and w in eligible[s]
-            for s, n in enumerate(required):
-                assert sum(1 for _, k in result.values() if k == s) == n
-    print('Test 3 OK  matching agrees with brute force on 2,000 random cases')
+        # All possible teams, judged on the rules written out independently of the weights
+        best = None
+        for team in itertools.permutations(sorted(free), len(slots)):
+            if any(levels[w][s] < low for w, (s, low) in zip(team, slots)):
+                continue
+            secondary = [w for w, (s, _) in zip(team, slots) if primary[w + 1] != s + 1]
+            if strategy == 'A' and secondary:
+                continue
+            score = (len(secondary), sum(sum(skills[w]) for w in secondary),
+                     sum(levels[w][s] for w, (s, _) in zip(team, slots)))
+            best = score if best is None else min(best, score)
+
+        eligible = build_eligibility(ms, {1: slots}, strategy)
+        result = assign_workers(slots, eligible, lambda w: w in free)
+        assert (result is not None) == (best is not None), (slots, levels, free)
+        if result is None:
+            continue
+        assert len(set(result)) == len(result) and set(result) <= free
+        pairs = list(zip(result, slots))
+        assert all(levels[w][s] >= low for w, (s, low) in pairs)
+        secondary = [w for w, (s, _) in pairs if primary[w + 1] != s + 1]
+        assert not (strategy == 'A' and secondary)
+        score = (len(secondary), sum(sum(skills[w]) for w in secondary),
+                 sum(levels[w][s] for w, (s, _) in pairs))
+        assert score == best, (slots, levels, free, score, best)
+    print('Test 3 OK  assignment is optimal vs. brute force on 20,000 random cases')
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +255,153 @@ def test_6_valid_schedules_on_mslib():
     print(f'Test 6 OK  {counts["ok"]} valid schedules on MSLIB3+4 '
           f'({counts["infeasible"]} runs infeasible under A)')
 
+# ---------------------------------------------------------------------------
+def test_7_no_needless_secondary_skill():
+    """W1 has skills 1,2,3 (primary 1), W2 has 2,3 (primary 2). The task needs 2 and 3.
+    Correct: W2 does skill 2 (primary), W1 does skill 3 (the only secondary use)."""
+    p = make_project(
+        durations={1: 0, 2: 2, 3: 0},
+        successors={1: [2], 2: [3]},
+        requirements={1: [0, 0, 0], 2: [0, 1, 1], 3: [0, 0, 0]},
+        workforce_skills=[[1, 1, 1], [0, 1, 1]],
+        primary_skills={1: 1, 2: 2},
+    )
+    b = serial_sgs_multiskill(p, [(1, 0), (2, 1), (3, 2)], 'B')
+    assert b['assignment'][2] == [(1, 3, True), (2, 2, False)], b['assignment'][2]
+    print('Test 7 OK  secondary skill only where there is a shortage')
+
+
+# ---------------------------------------------------------------------------
+def test_8_short_durations():
+    p = make_project(
+        durations={1: 0, 2: 3, 3: 0},
+        successors={1: [2], 2: [3]},
+        requirements={1: [0], 2: [1], 3: [0]},
+        workforce_skills=[[1]],
+        primary_skills={1: 1},
+    )
+    for sampled, days in ((0, 1), (0.01, 1), (0.4, 1), (1.49, 1), (1.5, 2), (2.5, 3), (7, 7)):
+        d = {1: 0.4, 2: sampled}
+        r = serial_sgs_multiskill(p, [(1, 0), (2, 1), (3, 2)], 'A', durations=d)
+        assert r['makespan'] == days, (sampled, r['makespan'])
+        assert r['finish'][1] == 0, 'dummy must stay 0 days'
+        assert r['assignment'][2] == [(1, 1, False)]
+        check_schedule(p, r, 'A', durations=d)
+    print('Test 8 OK  short durations keep at least 1 day and their workers')
+
+
+# ---------------------------------------------------------------------------
+def test_9_plot_format():
+    path = os.path.join(BASE_DIR, 'MSLIB4', 'MSLIB_Set4_501.msrcp')
+    p = to_propy_format(read_msrcp_file(path))
+    r = serial_sgs_multiskill(p, [(a, a) for a in p['activity_set']], 'B')
+    schedule, reqs = to_plot_format(p, r)
+    assert list(schedule) == ['DS'] + [f'A{i}' for i in range(1, 31)] + ['DE']
+    assert schedule.keys() == reqs.keys()
+    try:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        from Python_Modules.my_CPM_Scheduler import show_gantt_chart
+        from Python_Modules.my_RCP_Scheduler import plot_resource_profiles
+    except ImportError as e:
+        print(f'Test 9 OK  plot format (drawing skipped: {e})')
+        return
+    show = plt.show
+    plt.show = lambda *args, **kwargs: None
+    try:
+        show_gantt_chart(schedule)
+        plot_resource_profiles(schedule, p['resource_availability_A'], reqs)
+    finally:
+        plt.show = show
+        plt.close('all')
+    print('Test 9 OK  Gantt chart and resource profiles draw without errors')
+
+
+# ---------------------------------------------------------------------------
+def test_10_skill_levels():
+    path = os.path.join(BASE_DIR, 'MSLIB4', 'MSLIB_Set4_501.msrcp')
+    real = to_propy_format(read_msrcp_file(path))
+    # row in the file: requirements "4 1 2 3", levels "1 1 2 3 3 5 5 1 3 4"
+    assert real['level_requirements'][2] == [
+        (0, 1), (0, 1), (0, 2), (0, 3), (1, 3), (2, 5), (2, 5), (3, 1), (3, 3), (3, 4),
+    ]
+    assert real['level_requirements'][1] == []
+
+    # Two parallel tasks need skill 1 at level >= 4. W1 (primary 1, level 5),
+    # W2 (primary 2, skill 1 at level 4), W3 (primary 1, level 2: never qualifies).
+    p = make_project(
+        durations={1: 0, 2: 3, 3: 2, 4: 0},
+        successors={1: [2, 3], 2: [4], 3: [4]},
+        requirements={1: [0, 0], 2: [1, 0], 3: [1, 0], 4: [0, 0]},
+        workforce_skills=[[1, 0], [1, 1], [1, 0]],
+        primary_skills={1: 1, 2: 2, 3: 1},
+        workforce_levels=[[5, 0], [4, 5], [2, 0]],
+        level_requirements={1: [], 2: [(0, 4)], 3: [(0, 4)], 4: []},
+    )
+    pl = [(1, 0), (2, 1), (3, 2), (4, 3)]
+    a, b = serial_sgs_multiskill(p, pl, 'A'), serial_sgs_multiskill(p, pl, 'B')
+    assert a['makespan'] == 5 and a['assignment'][3] == [(1, 1, False)]
+    assert b['makespan'] == 3 and b['assignment'][3] == [(2, 1, True)]
+
+    b['assignment'][3] = [(3, 1, False)]   # has the skill, but level too low
+    try:
+        check_schedule(p, b, 'B')
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('checker accepted a worker below the required level')
+    print('Test 10 OK skill levels are read and enforced in A and B')
+
+
+# ---------------------------------------------------------------------------
+def test_11_no_needless_waiting():
+    rng = random.Random(3)
+    checked = 0
+    for path in load_sample(step=800):
+        p = to_propy_format(read_msrcp_file(path))
+        ms, pl = p['ms_data'], random_priority(p, rng)
+        for strategy in ('A', 'B'):
+            r = serial_sgs_multiskill(p, pl, strategy)
+            if r['status'] != 'ok':
+                continue
+            busy = {w: set() for w in range(ms['num_resources'])}
+            order = sort_activities_by_predecessors(
+                p['activity_set'], p['activity_dependencies'], pl)
+            for act in order:
+                slots = p['level_requirements'][act]
+                days = r['finish'][act] - r['start'][act]
+                earliest = max((r['finish'][x] for x in p['activity_dependencies'][act][0]),
+                               default=0)
+
+                def team_possible(t):
+                    # simple matching, written independently of assign_workers
+                    owner = {}
+
+                    def place(i, seen):
+                        s, low = slots[i]
+                        for w, row in enumerate(ms['workforce_levels']):
+                            if w in seen or row[s] < low:
+                                continue
+                            if strategy == 'A' and ms['primary_skills'][w + 1] != s + 1:
+                                continue
+                            if not busy[w].isdisjoint(range(t, t + days)):
+                                continue
+                            seen.add(w)
+                            if w not in owner or place(owner[w], seen):
+                                owner[w] = i
+                                return True
+                        return False
+
+                    return all(place(i, set()) for i in range(len(slots)))
+
+                for t in range(earliest, r['start'][act]):
+                    assert not team_possible(t), (path, strategy, act, t)
+                for w, _, _ in r['assignment'][act]:
+                    busy[w - 1].update(range(r['start'][act], r['finish'][act]))
+                checked += 1
+    print(f'Test 11 OK no needless waiting ({checked} activities checked)')
+
 
 if __name__ == '__main__':
     test_1_hand_example()
@@ -231,4 +410,9 @@ if __name__ == '__main__':
     test_4_single_skilled_workforce_gives_A_equals_B()
     test_5_checker_catches_errors()
     test_6_valid_schedules_on_mslib()
+    test_7_no_needless_secondary_skill()
+    test_8_short_durations()
+    test_9_plot_format()
+    test_10_skill_levels()
+    test_11_no_needless_waiting()
     print('\nAll tests passed.')
