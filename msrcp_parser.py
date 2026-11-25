@@ -1,11 +1,22 @@
 import os
+import random
 
 
-def read_msrcp_file(filepath):
+def read_msrcp_file(filepath, tie_break='random', seed=0):
     """Reads an .msrcp file from MSLIB3/MSLIB4 and converts it into data structures
 
     directly compatible with ProPy (Experiment 3).
+
+    tie_break: how the primary skill is chosen when a worker has several skills
+               at the same highest level:
+               'random' (default): random among the tied skills, reproducible:
+                         the same file and seed always give the same choice
+               'first': the lowest skill index
+    seed:      change it to get another random draw for every file
     """
+    if tie_break not in ('random', 'first'):
+        raise ValueError("tie_break must be 'random' or 'first'")
+    rng = random.Random(f'{seed}-{os.path.basename(filepath)}')
     with open(filepath, 'r') as f:
         # Read all non-empty lines and strip whitespace
         raw_lines = [line.strip() for line in f if line.strip()]
@@ -67,17 +78,17 @@ def read_msrcp_file(filepath):
     ]
 
     # Determine primary skill per resource (for Strategy A)
-    # Rule: highest skill level; in case of a tie, pick the first skill (lowest index)
+    # Rule: highest skill level; a tie is broken according to tie_break
     primary_skills = {}
     resource_availability_strat_A = [0] * num_skills
 
     for r_idx in range(num_resources):
         if workforce_levels:
-            levels = workforce_levels[r_idx]
-            best_skill = max(range(num_skills), key=lambda s: levels[s])
+            score = workforce_levels[r_idx]
         else:
-            skills = workforce_skills[r_idx]
-            best_skill = skills.index(1)
+            score = workforce_skills[r_idx]
+        tied = [s for s in range(num_skills) if score[s] == max(score)]
+        best_skill = rng.choice(tied) if tie_break == 'random' else tied[0]
 
         primary_skills[r_idx + 1] = best_skill + 1  # 1-based skill ID
         resource_availability_strat_A[best_skill] += 1

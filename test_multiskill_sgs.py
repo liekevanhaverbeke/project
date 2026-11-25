@@ -14,6 +14,7 @@ Only needs the parser and multiskill_sgs.py (no ProPy packages required).
   Test 9  Bug fix: plot format has text IDs (and plots, if ProPy can be imported)
   Test 10 Skill levels are read correctly and enforced in A and B
   Test 11 No activity waits while a valid team was free earlier
+  Test 12 Primary skill on a tie: random among the tied skills, reproducible
 """
 
 import itertools
@@ -403,6 +404,29 @@ def test_11_no_needless_waiting():
     print(f'Test 11 OK no needless waiting ({checked} activities checked)')
 
 
+# ---------------------------------------------------------------------------
+def test_12_random_tie_break():
+    tied_workers, choices = 0, set()
+    for path in load_sample(step=1000):
+        first = read_msrcp_file(path, tie_break='first')[6]
+        draw = read_msrcp_file(path)[6]
+        assert read_msrcp_file(path)[6]['primary_skills'] == draw['primary_skills'], \
+            'same file and seed must give the same primary skills'
+        other_seed = read_msrcp_file(path, seed=1)[6]
+        for w, levels in enumerate(draw['workforce_levels'], start=1):
+            tied = [s + 1 for s, v in enumerate(levels) if v == max(levels)]
+            assert draw['primary_skills'][w] in tied
+            assert first['primary_skills'][w] == tied[0]
+            if len(tied) > 1:
+                tied_workers += 1
+                choices.add(draw['primary_skills'][w] == tied[0])
+                choices.add(other_seed['primary_skills'][w] == tied[0])
+        assert sum(draw['max_skill_pool']) == sum(first['max_skill_pool'])
+        assert sum(draw['primary_skills'].values()) > 0
+    assert choices == {True, False}, 'random draw never differs from the first skill'
+    print(f'Test 12 OK random tie-break among tied skills only ({tied_workers} tied workers)')
+
+
 if __name__ == '__main__':
     test_1_hand_example()
     test_2_infeasible_under_A()
@@ -415,4 +439,5 @@ if __name__ == '__main__':
     test_9_plot_format()
     test_10_skill_levels()
     test_11_no_needless_waiting()
+    test_12_random_tie_break()
     print('\nAll tests passed.')

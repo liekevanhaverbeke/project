@@ -12,8 +12,8 @@ For every instance x rule it:
 and writes one row per instance x rule x strategy to results_multiskill.csv.
 
 Instances where Strategy A cannot staff some activity at all (too few primary
-holders of a skill at the required level) get status 'infeasible' for A.
-Compare A and B only on instances where both are 'ok'.
+holders of a skill at the required level) get status 'infeasible' for A, with the reason in the CSV. That share is
+reported as a result in itself. Compare makespans only where both are 'ok'.
 
 Requires the ProPy modules in ./Python_Modules and their packages:
     pip install networkx pymupdf pillow ipython matplotlib numpy
@@ -99,6 +99,7 @@ def run_instance(filepath, rules=PRIORITY_RULES):
                 'secondary_worker_days': res['secondary_worker_days'] if ok else '',
                 'cross_training_pairs': len(res['cross_training_pairs']) if ok else '',
                 'propy_capacity_makespan': propy_makespan if strategy == STRATEGY_A else '',
+                'infeasible_reason': res.get('reason', ''),
             })
     return rows
 
@@ -125,6 +126,14 @@ if __name__ == '__main__':
         writer.writeheader()
         writer.writerows(all_rows)
 
-    n_inf = sum(1 for r in all_rows if r['status'] == 'infeasible')
     print(f'\nWrote {len(all_rows)} rows to {out}')
-    print(f'Infeasible runs (instance x rule x strategy): {n_inf}')
+    # Feasibility does not depend on the priority rule, so count per instance
+    for strategy in (STRATEGY_A, STRATEGY_B):
+        infeasible = {
+            r['instance'] for r in all_rows
+            if r['strategy'] == strategy and r['status'] == 'infeasible'
+        }
+        print(
+            f'Strategy {strategy}: {len(infeasible)}/{len(instances)} instances '
+            f'cannot be staffed ({len(infeasible) / len(instances):.0%})'
+        )
