@@ -40,12 +40,22 @@ PRIORITY_RULES = [
     'SPT', 'LPT', 'MIS', 'MTS', 'LNRJ', 'GRPW',
     'EST', 'EFT', 'LST', 'LFT', 'MSLK', 'GRWC', 'GCRWC',
 ]
+def has_30_activities(filepath):
+    """Checks if the instance has 30 real activities (+2 dummies = 32)."""
+    with open(filepath, 'r') as f:
+        lines = [line.strip() for line in f if line.strip()]
+    for i, line in enumerate(lines):
+        if line.startswith('\\*') and 'Project Module' in line:
+            num_activities = int(lines[i + 1].split()[0])
+            return num_activities == 32
+    return False
 
 
 def list_instances(folder, step=1):
-    """All .msrcp files in natural order (Set4_1, Set4_2, ...), every `step`-th one."""
+    """All 30-activity .msrcp files in natural order, every `step`-th one."""
     files = [
-        os.path.join(folder, f) for f in os.listdir(folder) if f.endswith('.msrcp')
+        os.path.join(folder, f) for f in os.listdir(folder)
+        if f.endswith('.msrcp') and has_30_activities(os.path.join(folder, f))
     ]
     files.sort(key=lambda p: (len(os.path.basename(p)), os.path.basename(p)))
     return files[::step]
@@ -105,11 +115,10 @@ def run_instance(filepath, rules=PRIORITY_RULES):
 
 
 if __name__ == '__main__':
-    folder = os.path.join(BASE_DIR, 'MSLIB4')
-    # Pilot: every 100th MSLIB4 instance (50 instances). The first instances of
-    # MSLIB4 have tiny workforces and are all infeasible under Strategy A, so
+    folder = os.path.join(BASE_DIR, 'MSLIB3')
+    # Pilot: every 100th MSLIB3 instance (10 instances). The first instances of
+    # MSLIB3 have tiny workforces and are all infeasible under Strategy A, so
     # taking files[:10] would give no A results at all.
-    # Replace this by the sample Lieke/Elisabeth select.
     instances = list_instances(folder, step=100)
 
     all_rows = []

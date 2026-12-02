@@ -162,11 +162,11 @@ def read_msrcp_file(filepath, tie_break='random', seed=0):
 # =========================================================================
 if __name__ == '__main__':
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    mslib4_folder = os.path.join(base_dir, 'MSLIB4')
+    mslib_folder = os.path.join(base_dir, 'MSLIB3')
 
     # Collect all .msrcp files (including subdirectories)
     all_files = []
-    for root, dirs, files in os.walk(mslib4_folder):
+    for root, dirs, files in os.walk(mslib_folder):
         for file in files:
             if file.endswith('.msrcp'):
                 all_files.append(os.path.join(root, file))
@@ -178,7 +178,7 @@ if __name__ == '__main__':
     )
 
     if len(all_files) == 0:
-        print(f'No .msrcp files found in {mslib4_folder}. Check folder path!')
+        print(f'No .msrcp files found in {mslib_folder}. Check folder path!')
     else:
         first_10 = all_files[:10]
         last_10 = all_files[-10:]
@@ -211,8 +211,8 @@ if __name__ == '__main__':
                     print(f'[{idx:02d}] {fname:<22} -> FAILED | Error: {e}')
 
         # 1. Print detailed output for first 10 and last 10
-        print_batch('FIRST 10 PROJECTS (MSLIB4)', first_10)
-        print_batch('LAST 10 PROJECTS (MSLIB4)', last_10)
+        print_batch('FIRST 10 PROJECTS (MSLIB3)', first_10)
+        print_batch('LAST 10 PROJECTS (MSLIB3)', last_10)
 
         # 2. Validate ALL files in the folder silently to get the exact total
         total_passed = 0
@@ -244,7 +244,7 @@ if __name__ == '__main__':
         # 3. Print overall status with exact total
         print('\n' + '=' * 85)
         print(
-            f'OVERALL PARSER STATUS: {total_passed}/{len(all_files)} total projects in MSLIB4 parsed and validated successfully!'
+            f'OVERALL PARSER STATUS: {total_passed}/{len(all_files)} total projects in MSLIB3 parsed and validated successfully!'
         )
         if failed_files:
             print(
