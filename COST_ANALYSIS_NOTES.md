@@ -1,7 +1,8 @@
 # Step 5: Cost and break-even analysis (Strategy A vs. Strategy B)
 
 Script: `run_cost_analysis.py` (place it in the project root next to `run_sra.py`).
-Run: `python run_cost_analysis.py`. It takes about 5 seconds. Part 2 needs `sra_summary.csv` from `run_sra.py`.
+Run: `python3 run_cost_analysis.py`. It takes 5 to 35 seconds, depending on the computer. Part 2 needs `sra_summary.csv` from `run_sra.py`.
+Packages: `python3 -m pip install pandas openpyxl matplotlib numpy networkx pillow ipython`. PyMuPDF (`fitz`) is optional for this script: if it is missing, the script uses a placeholder, because ProPy only needs it to show PDFs. To install it anyway on a Python version without a ready-made package (e.g. 3.14), use `python3 -m pip install --only-binary :all: pymupdf`.
 Output: folder `cost_results/` with `cost_analysis_results.xlsx`, `cost_instances.csv` and three figures.
 Robustness run: `python run_cost_analysis.py --fixed-cost deployed`, which writes to `cost_results_deployed/` (see 1.3).
 
