@@ -449,22 +449,33 @@ def make_figures(df, out):
                          'axes.spines.right': False})
     blue, orange, grey = '#2a6fb0', '#d9822b', '#9aa3ad'
 
-    # Fig 1: feasibility split
-    counts = df['group'].value_counts().sort_index()
-    fig, ax = plt.subplots(figsize=(9, 2.4))
-    left = 0
-    for (label, n), col in zip(counts.items(), [orange, blue, grey]):
-        ax.barh(0, n, left=left, color=col, edgecolor='white')
-        ax.text(left + n / 2, 0, f'{n}\n({100 * n / len(df):.0f}%)', ha='center',
-                va='center', color='white', fontweight='bold')
-        left += n
-    ax.set_yticks([])
-    ax.set_xlim(0, len(df))
-    ax.legend([l[3:] for l in counts.index], loc='upper center',
-              bbox_to_anchor=(0.5, -0.5), ncol=3, frameon=False, fontsize=8.5)
-    ax.set_title(f'Feasibility of Strategy A with own staff (n = {len(df)} projects)')
+    # Fig 1: feasibility by workforce size (Figure 4.1 in the report)
+    size_labels = ['≤ 20', '21–50', '51–100', '> 100']
+    sizes = pd.cut(df['num_workers'], [0, 20, 50, 100, 10 ** 6], labels=size_labels)
+    table = pd.crosstab(sizes, df['group']).reindex(size_labels, fill_value=0)
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    bottom = np.zeros(len(table))
+    x = np.arange(len(table))
+    for group, col in zip(sorted(table.columns), [orange, blue, grey]):
+        values = table[group].values
+        ax.bar(x, values, bottom=bottom, color=col, label=group[3:], width=0.6,
+               edgecolor='white', linewidth=1)
+        for i, (b, h) in enumerate(zip(bottom, values)):
+            if h >= 3:
+                ax.text(i, b + h / 2, str(h), ha='center', va='center',
+                        color='white', fontweight='bold')
+        bottom += values
+    for i, total in enumerate(bottom):
+        ax.text(i, total + 0.8, f'n = {int(total)}', ha='center', va='bottom', fontsize=9)
+    ax.set_xticks(x)
+    ax.set_xticklabels(size_labels)
+    ax.set_xlabel('Workforce size (number of workers)')
+    ax.set_ylabel('Number of projects')
+    ax.set_ylim(0, bottom.max() + 6)
+    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.25), ncol=3,
+              frameon=False, fontsize=8)
     fig.tight_layout()
-    fig.savefig(os.path.join(out, 'fig_feasibility.png'), dpi=200)
+    fig.savefig(os.path.join(out, 'fig_feasibility.png'), dpi=200, bbox_inches='tight')
     plt.close(fig)
 
     # Fig 2: share of projects where B is cheaper, by training cost and premium
