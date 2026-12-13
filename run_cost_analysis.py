@@ -478,22 +478,25 @@ def make_figures(df, out):
     fig.savefig(os.path.join(out, 'fig_feasibility.png'), dpi=200, bbox_inches='tight')
     plt.close(fig)
 
-    # Fig 2: share of projects where B is cheaper, by training cost and premium
+    # Fig 2: share of instances where B is cheaper, by training cost and premium (Figure 4.3)
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.9), sharey=True)
     t_grid = np.linspace(0, 400, 81)
     for ax, theta in zip(axes, [0, BASE_THETA]):
         for prem, ls in zip(PREMIUMS, ['-', '--', ':']):
             ax.plot(t_grid, [share_b_cheaper(df, prem, theta, t) for t in t_grid],
-                    ls, color=blue, label=f'premium {prem}x')
-        ax.set_title(f'Overhead {int(theta * 100)}% of daily labour cost')
-        ax.set_xlabel('Training cost per cross-trained pair\n(100 = minimum starting cost of a worker)')
+                    ls, color=blue, label=f'Contractor premium {prem}')
+        ax.axvline(100, color=grey, lw=0.9, ls='--',
+                   label='Minimum starting cost of one worker (100)')
+        ax.set_title(f'Overhead {int(theta * 100)}%', fontsize=10)
+        ax.set_xlabel('Training cost T per cross-trained combination (units)')
         ax.set_ylim(0, 101)
-        ax.grid(alpha=0.3)
-    axes[0].set_ylabel('Projects where B is cheaper (%)\n(only projects where A and B differ)')
-    axes[0].legend(frameon=False)
-    fig.suptitle('When does cross-training (B) beat external hiring (A)?')
+        ax.grid(axis='y', alpha=0.3)
+    axes[0].set_ylabel('Instances where Strategy B\nis cheaper (%)')
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc='lower center', bbox_to_anchor=(0.5, -0.08),
+               ncol=4, frameon=False, fontsize=8)
     fig.tight_layout()
-    fig.savefig(os.path.join(out, 'fig_share_b_cheaper.png'), dpi=200)
+    fig.savefig(os.path.join(out, 'fig_share_b_cheaper.png'), dpi=200, bbox_inches='tight')
     plt.close(fig)
 
     # Fig 3: break-even T per instance vs. number of cross-trained pairs (Figure 4.2)
