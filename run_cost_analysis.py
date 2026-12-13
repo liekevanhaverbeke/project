@@ -496,32 +496,38 @@ def make_figures(df, out):
     fig.savefig(os.path.join(out, 'fig_share_b_cheaper.png'), dpi=200)
     plt.close(fig)
 
-    # Fig 3: break-even T per instance vs. number of cross-trained pairs
+    # Fig 3: break-even T per instance vs. number of cross-trained pairs (Figure 4.2)
+    from matplotlib.ticker import FixedLocator, NullLocator, ScalarFormatter
     d = add_cost_columns(df)
     g = d[d['breakeven_T_per_pair'].notna()]
-    lo, hi = -300, 900
-    fig, ax = plt.subplots(figsize=(6.5, 4))
-    for feas, col, lab in [(False, orange, 'A infeasible (contractors)'),
-                           (True, blue, 'Both feasible')]:
+    lo, hi = -100, 350
+    fig, ax = plt.subplots(figsize=(7, 4))
+    for feas, col, lab in [(False, orange, 'A infeasible (needs contractors)'),
+                           (True, blue, 'Both feasible, B uses secondary skills')]:
         h = g[g['feasible_A_own_staff'] == feas]
         ax.scatter(h['cross_trained_pairs_B'], h['breakeven_T_per_pair'].clip(lo + 10, hi - 10),
-                   s=22, color=col, alpha=0.8, label=lab)
+                   s=26, color=col, alpha=0.85, label=lab, edgecolor='white', linewidth=0.5)
     for _, r in g[(g['breakeven_T_per_pair'] > hi) | (g['breakeven_T_per_pair'] < lo)].iterrows():
         y = hi - 10 if r['breakeven_T_per_pair'] > hi else lo + 10
-        ax.annotate(f"{r['breakeven_T_per_pair']:.0f}", (r['cross_trained_pairs_B'], y),
-                    xytext=(6, 0), textcoords='offset points', ha='left',
+        ax.annotate(f"{r['breakeven_T_per_pair']:.0f} (off scale)", (r['cross_trained_pairs_B'], y),
+                    xytext=(7, 0), textcoords='offset points', ha='left',
                     va='center', fontsize=8)
     ax.axhline(0, color='black', lw=0.8)
-    ax.axhline(100, color=grey, lw=0.8, ls='--')
+    ax.axhline(100, color=grey, lw=0.9, ls='--',
+               label='Minimum starting cost of one worker (100)')
     ax.set_ylim(lo, hi)
     ax.set_xscale('log')
-    ax.set_xlabel('Cross-trained (worker, skill) pairs needed by B (log scale)')
-    ax.set_ylabel('Break-even training cost per pair\n(100 = minimum starting cost of a worker)')
-    ax.set_title(f'Break-even per project (premium {BASE_PREMIUM}x, overhead {int(BASE_THETA * 100)}%)')
-    ax.legend(frameon=False, loc='upper right')
-    ax.grid(alpha=0.3)
+    ticks = [t for t in [1, 2, 5, 10, 20, 50] if t <= g['cross_trained_pairs_B'].max() * 1.2]
+    ax.xaxis.set_major_locator(FixedLocator(ticks))
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.xaxis.set_major_formatter(ScalarFormatter())
+    ax.set_xlabel('Cross-trained combinations needed by Strategy B (log scale)')
+    ax.set_ylabel('Break-even training cost T*\n(units per combination)')
+    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.2), ncol=3,
+              frameon=False, fontsize=8)
+    ax.grid(axis='y', alpha=0.3)
     fig.tight_layout()
-    fig.savefig(os.path.join(out, 'fig_breakeven_scatter.png'), dpi=200)
+    fig.savefig(os.path.join(out, 'fig_breakeven_scatter.png'), dpi=200, bbox_inches='tight')
     plt.close(fig)
 
 
