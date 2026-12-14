@@ -346,160 +346,157 @@ def export_excel(exec_df, paired_df, class_df, cpf_df, buffer_df):
 
 
 # ===========================================================================
-# OPTIONAL CHARTS (Uncomment this entire section later to generate 300 DPI PNGs)
+# OPTIONAL CHARTS
 # ===========================================================================
-# def generate_report_charts(paired_df, class_df, act_both):
-#     """Generates 4 publication-ready charts for the final report."""
-#     plt.rcParams.update({
-#         'font.size': 10,
-#         'axes.spines.top': False,
-#         'axes.spines.right': False,
-#     })
-#
-#     # -----------------------------------------------------------------------
-#     # Chart 1: Paired Mean Makespan (+/- 1 SD) & P95 Worst-Case (A vs. B)
-#     # -----------------------------------------------------------------------
-#     fig, ax = plt.subplots(figsize=(10, 5))
-#     x = np.arange(len(paired_df))
-#     width = 0.36
-#     labels = [
-#         name.replace('MSLIB_', '').replace('.msrcp', '')
-#         for name in paired_df['Project Instance']
-#     ]
-#
-#     ax.bar(
-#         x - width / 2,
-#         paired_df['Simulated Avg A (days)'],
-#         width,
-#         yerr=paired_df['Spread SD A (days)'],
-#         capsize=3,
-#         label='Strategy A (Single-Skilled)',
-#         color='#4A6FE3',
-#         alpha=0.9,
-#     )
-#     ax.bar(
-#         x + width / 2,
-#         paired_df['Simulated Avg B (days)'],
-#         width,
-#         yerr=paired_df['Spread SD B (days)'],
-#         capsize=3,
-#         label='Strategy B (Multi-Skilled)',
-#         color='#2CA58D',
-#         alpha=0.9,
-#     )
-#     ax.scatter(
-#         x - width / 2,
-#         paired_df['P95 A (days)'],
-#         color='#1D2D50',
-#         marker='_',
-#         s=70,
-#         zorder=4,
-#         label='P95 Worst-Case',
-#     )
-#     ax.scatter(
-#         x + width / 2,
-#         paired_df['P95 B (days)'],
-#         color='#1D2D50',
-#         marker='_',
-#         s=70,
-#         zorder=4,
-#     )
-#
-#     ax.set_ylabel('Project Makespan (days)')
-#     ax.set_title('Monte Carlo SRA: Mean Makespan (±1 SD) & P95 — Strategy A vs. B')
-#     ax.set_xticks(x)
-#     ax.set_xticklabels(labels, rotation=35, ha='right')
-#     ax.legend(frameon=False)
-#     plt.tight_layout()
-#     plt.savefig(os.path.join(BASE_DIR, 'fig1_makespan_and_p95.png'), dpi=300)
-#     plt.close(fig)
-#
-#     # -----------------------------------------------------------------------
-#     # Chart 2: Sensitivity Metrics by Uncertainty Class (Class 1, 2, 3)
-#     # -----------------------------------------------------------------------
-#     fig, axes = plt.subplots(1, 3, figsize=(12, 4.2))
-#     metric_pairs = [
-#         ('Criticality Prob. RCI — A', 'Criticality Prob. RCI — B', 'Criticality Index (RCI)'),
-#         ('Schedule Sensitivity RSSI — A', 'Schedule Sensitivity RSSI — B', 'Schedule Sensitivity (RSSI)'),
-#         ('Delay Correlation CRI(t) — A', 'Delay Correlation CRI(t) — B', 'Cruciality Index CRI(t)'),
-#     ]
-#     xc = np.arange(len(class_df))
-#     w = 0.35
-#
-#     for ax, (col_a, col_b, title) in zip(axes, metric_pairs):
-#         ax.bar(xc - w / 2, class_df[col_a], w, label='Strategy A', color='#4A6FE3')
-#         ax.bar(xc + w / 2, class_df[col_b], w, label='Strategy B', color='#2CA58D')
-#         ax.set_title(title)
-#         ax.set_xticks(xc)
-#         ax.set_xticklabels(['Class 1
-#(Low)', 'Class 2
-#(Medium)', 'Class 3
-#(High)'])
-#         ax.grid(axis='y', linestyle='--', alpha=0.3)
-#
-#     axes[0].legend(frameon=False)
-#     plt.suptitle('Task Sensitivity Across Risk Classes (Both-Feasible Projects)', y=1.02)
-#     plt.tight_layout()
-#     plt.savefig(os.path.join(BASE_DIR, 'fig2_sensitivity_by_class.png'), dpi=300, bbox_inches='tight')
-#     plt.close(fig)
-#
-#     # -----------------------------------------------------------------------
-#     # Chart 3: Critical Path Fallacy (Static Slack vs. Realized RCI)
-#     # -----------------------------------------------------------------------
-#     fig, ax = plt.subplots(figsize=(7.5, 5))
-#     ax.scatter(
-#         act_both['static_float'],
-#         act_both['RCI_A'],
-#         alpha=0.55,
-#         color='#4A6FE3',
-#         label='Strategy A (Single-Skilled)',
-#     )
-#     ax.scatter(
-#         act_both['static_float'],
-#         act_both['RCI_B'],
-#         alpha=0.55,
-#         color='#2CA58D',
-#         marker='^',
-#         label='Strategy B (Multi-Skilled)',
-#     )
-#     ax.axhline(
-#         0.75,
-#         color='#D9534F',
-#         linestyle='--',
-#         linewidth=1,
-#         label='High Criticality Threshold (RCI = 0.75)',
-#     )
-#
-#     ax.set_xlabel('Deterministic Static Slack (days)')
-#     ax.set_ylabel('Realized Criticality Index (RCI)')
-#     ax.set_title('Bypassing the Critical Path Fallacy: Static Slack vs. Realized RCI')
-#     ax.legend(frameon=False)
-#     plt.tight_layout()
-#     plt.savefig(os.path.join(BASE_DIR, 'fig3_critical_path_fallacy.png'), dpi=300)
-#     plt.close(fig)
-#
-#     # -----------------------------------------------------------------------
-#     # Chart 4: 45-Degree Parity Plot of P95 Worst-Case Makespan (A vs. B)
-#     # -----------------------------------------------------------------------
-#     fig, ax = plt.subplots(figsize=(6, 6))
-#     p95_a = paired_df['P95 A (days)']
-#     p95_b = paired_df['P95 B (days)']
-#     lim_min = min(p95_a.min(), p95_b.min()) * 0.95
-#     lim_max = max(p95_a.max(), p95_b.max()) * 1.05
-#
-#     ax.plot([lim_min, lim_max], [lim_min, lim_max], 'k--', alpha=0.5, label='Equal Risk (A = B)')
-#     ax.scatter(p95_a, p95_b, color='#2CA58D', s=55, alpha=0.85, edgecolor='white')
-#     ax.set_xlim(lim_min, lim_max)
-#     ax.set_ylim(lim_min, lim_max)
-#     ax.set_xlabel('P95 Makespan under Strategy A (days)')
-#     ax.set_ylabel('P95 Makespan under Strategy B (days)')
-#     ax.set_title('Worst-Case (P95) Schedule Risk: Strategy A vs. Strategy B')
-#     ax.legend(frameon=False)
-#     plt.tight_layout()
-#     plt.savefig(os.path.join(BASE_DIR, 'fig4_p95_parity_plot.png'), dpi=300)
-#     plt.close(fig)
-#
-#     print('Saved all 4 report figures (300 DPI).')
+def generate_report_charts(paired_df, class_df, act_both):
+    """Generates 4 publication-ready charts for the final report."""
+    plt.rcParams.update({
+        'font.size': 10,
+        'axes.spines.top': False,
+        'axes.spines.right': False,
+    })
+
+    # -----------------------------------------------------------------------
+    # Chart 1: Paired Mean Makespan (+/- 1 SD) & P95 Worst-Case (A vs. B)
+    # -----------------------------------------------------------------------
+    fig, ax = plt.subplots(figsize=(10, 5))
+    x = np.arange(len(paired_df))
+    width = 0.36
+    labels = [
+        name.replace('MSLIB_', '').replace('.msrcp', '')
+        for name in paired_df['Project Instance']
+    ]
+
+    ax.bar(
+        x - width / 2,
+        paired_df['Simulated Avg A (days)'],
+        width,
+        yerr=paired_df['Spread SD A (days)'],
+        capsize=3,
+        label='Strategy A (Single-Skilled)',
+        color='#4A6FE3',
+        alpha=0.9,
+    )
+    ax.bar(
+        x + width / 2,
+        paired_df['Simulated Avg B (days)'],
+        width,
+        yerr=paired_df['Spread SD B (days)'],
+        capsize=3,
+        label='Strategy B (Multi-Skilled)',
+        color='#2CA58D',
+        alpha=0.9,
+    )
+    ax.scatter(
+        x - width / 2,
+        paired_df['P95 A (days)'],
+        color='#1D2D50',
+        marker='_',
+        s=70,
+        zorder=4,
+        label='P95 Worst-Case',
+    )
+    ax.scatter(
+        x + width / 2,
+        paired_df['P95 B (days)'],
+        color='#1D2D50',
+        marker='_',
+        s=70,
+        zorder=4,
+    )
+
+    ax.set_ylabel('Project Makespan (days)')
+    ax.set_title('Monte Carlo SRA: Mean Makespan (±1 SD) & P95 — Strategy A vs. B')
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, rotation=35, ha='right')
+    ax.legend(frameon=False)
+    plt.tight_layout()
+    plt.savefig(os.path.join(BASE_DIR, 'fig1_makespan_and_p95.png'), dpi=300)
+    plt.close(fig)
+
+    # -----------------------------------------------------------------------
+    # Chart 2: Sensitivity Metrics by Uncertainty Class (Class 1, 2, 3)
+    # -----------------------------------------------------------------------
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4.2))
+    metric_pairs = [
+        ('Criticality Prob. RCI — A', 'Criticality Prob. RCI — B', 'Criticality Index (RCI)'),
+        ('Schedule Sensitivity RSSI — A', 'Schedule Sensitivity RSSI — B', 'Schedule Sensitivity (RSSI)'),
+        ('Delay Correlation CRI(t) — A', 'Delay Correlation CRI(t) — B', 'Cruciality Index CRI(t)'),
+    ]
+    xc = np.arange(len(class_df))
+    w = 0.35
+
+    for ax, (col_a, col_b, title) in zip(axes, metric_pairs):
+        ax.bar(xc - w / 2, class_df[col_a], w, label='Strategy A', color='#4A6FE3')
+        ax.bar(xc + w / 2, class_df[col_b], w, label='Strategy B', color='#2CA58D')
+        ax.set_title(title)
+        ax.set_xticks(xc)
+        ax.set_xticklabels(['Class 1\n(Low)', 'Class 2\n(Medium)', 'Class 3\n(High)'])
+        ax.grid(axis='y', linestyle='--', alpha=0.3)
+
+    axes[0].legend(frameon=False)
+    plt.suptitle('Task Sensitivity Across Risk Classes (Both-Feasible Projects)', y=1.02)
+    plt.tight_layout()
+    plt.savefig(os.path.join(BASE_DIR, 'fig2_sensitivity_by_class.png'), dpi=300, bbox_inches='tight')
+    plt.close(fig)
+
+    # -----------------------------------------------------------------------
+    # Chart 3: Critical Path Fallacy (Static Slack vs. Realized RCI)
+    # -----------------------------------------------------------------------
+    fig, ax = plt.subplots(figsize=(7.5, 5))
+    ax.scatter(
+        act_both['static_float'],
+        act_both['RCI_A'],
+        alpha=0.55,
+        color='#4A6FE3',
+        label='Strategy A (Single-Skilled)',
+    )
+    ax.scatter(
+        act_both['static_float'],
+        act_both['RCI_B'],
+        alpha=0.55,
+        color='#2CA58D',
+        marker='^',
+        label='Strategy B (Multi-Skilled)',
+    )
+    ax.axhline(
+        0.75,
+        color='#D9534F',
+        linestyle='--',
+        linewidth=1,
+        label='High Criticality Threshold (RCI = 0.75)',
+    )
+
+    ax.set_xlabel('Deterministic Static Slack (days)')
+    ax.set_ylabel('Realized Criticality Index (RCI)')
+    ax.set_title('Bypassing the Critical Path Fallacy: Static Slack vs. Realized RCI')
+    ax.legend(frameon=False)
+    plt.tight_layout()
+    plt.savefig(os.path.join(BASE_DIR, 'fig3_critical_path_fallacy.png'), dpi=300)
+    plt.close(fig)
+
+    # -----------------------------------------------------------------------
+    # Chart 4: 45-Degree Parity Plot of P95 Worst-Case Makespan (A vs. B)
+    # -----------------------------------------------------------------------
+    fig, ax = plt.subplots(figsize=(6, 6))
+    p95_a = paired_df['P95 A (days)']
+    p95_b = paired_df['P95 B (days)']
+    lim_min = min(p95_a.min(), p95_b.min()) * 0.95
+    lim_max = max(p95_a.max(), p95_b.max()) * 1.05
+
+    ax.plot([lim_min, lim_max], [lim_min, lim_max], 'k--', alpha=0.5, label='Equal Risk (A = B)')
+    ax.scatter(p95_a, p95_b, color='#2CA58D', s=55, alpha=0.85, edgecolor='white')
+    ax.set_xlim(lim_min, lim_max)
+    ax.set_ylim(lim_min, lim_max)
+    ax.set_xlabel('P95 Makespan under Strategy A (days)')
+    ax.set_ylabel('P95 Makespan under Strategy B (days)')
+    ax.set_title('Worst-Case (P95) Schedule Risk: Strategy A vs. Strategy B')
+    ax.legend(frameon=False)
+    plt.tight_layout()
+    plt.savefig(os.path.join(BASE_DIR, 'fig4_p95_parity_plot.png'), dpi=300)
+    plt.close(fig)
+
+    print('Saved all 4 report figures (300 DPI).')
 
 
 if __name__ == '__main__':
